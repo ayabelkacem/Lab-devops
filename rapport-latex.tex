@@ -9,6 +9,7 @@
 \usepackage{longtable}
 \usepackage{listings}
 \usepackage{xcolor}
+\usepackage{graphicx}
 \usepackage{hyperref}
 \usepackage{fancyhdr}
 \usepackage{microtype}
@@ -35,6 +36,23 @@
   frame=single,
   backgroundcolor=\color{black!3},
   numbers=none
+}
+\newcommand{\evidencefigure}[4]{%
+  \begin{figure}[htbp]
+  \centering
+  \IfFileExists{#1}{%
+    \includegraphics[width=0.92\linewidth,height=0.48\textheight,keepaspectratio]{#1}%
+  }{%
+    \fbox{\begin{minipage}[c][4.2cm][c]{0.88\linewidth}
+      \centering
+      \textbf{Capture d'écran à insérer}\\[0.6em]
+      #4\\[0.8em]
+      Fichier attendu : \texttt{\detokenize{#1}}
+    \end{minipage}}%
+  }
+  \caption{#2}
+  \label{#3}
+  \end{figure}%
 }
 
 \title{\textbf{Analyse des performances de microservices avec eBPF}\\
@@ -105,6 +123,16 @@ eBPF de Beyla. Le DaemonSet est configuré avec des privilèges élevés et des
 capacités eBPF; ce choix est nécessaire à ce banc d'essai, mais doit être
 réévalué et restreint dans un environnement de production.
 
+\evidencefigure{captures/01-cluster-et-services.png}
+  {État du déploiement Kubernetes : pods des deux services et de Beyla prêts dans \texttt{perf-lab}.}
+  {fig:preuve-cluster}
+  {Capture recommandée : sortie de \texttt{kubectl get pods,svc -n perf-lab}.}
+
+\evidencefigure{captures/02-prometheus-metriques.png}
+  {Vérification de la collecte des métriques HTTP exposées par Beyla dans Prometheus.}
+  {fig:preuve-prometheus}
+  {Capture recommandée : requête Prometheus affichant une série HTTP Beyla avec le namespace \texttt{perf-lab}.}
+
 \section{Méthodologie}
 \subsection{Scénarios}
 Les scénarios de charge utilisent un taux d'arrivée contrôlé dans k6.
@@ -112,6 +140,14 @@ Les deux scénarios à charge constante demandent 50 requêtes par seconde. La
 rampe augmente le débit cible par paliers jusqu'à 150 requêtes par seconde.
 Les réponses récapitulatives sont enregistrées dans
 \texttt{results/mesures-lab.json}.
+
+Chaque itération k6 envoie un JSON contenant un identifiant de commande et une
+quantité au point d'entrée \texttt{POST /order}. Le délai maximal configuré
+pour une requête est de 35 secondes. Les scénarios à taux constant réservent
+100 VU au départ et peuvent en allouer jusqu'à 300; la rampe réserve 200 VU
+au départ et peut en allouer jusqu'à 500. Ces limites de VU sont importantes
+pour interpréter les résultats : si le générateur n'a plus de VU disponibles,
+il peut ne pas atteindre le taux d'arrivée demandé.
 
 \begin{longtable}{p{3.0cm}p{2.1cm}p{2.2cm}p{7.1cm}}
 \toprule
@@ -140,6 +176,15 @@ ne sont pas identiques aux durées de serveur relevées par Beyla : elles
 peuvent aussi inclure l'attente côté client, le réseau et les effets du
 générateur de charge.
 
+\subsection{Procédure de collecte}
+Pour rendre une nouvelle exécution comparable, il est recommandé de conserver
+le même cluster, les mêmes ressources CPU/mémoire et le même nombre de
+réplicas, puis de modifier un seul facteur d'injection à la fois. Pour chaque
+scénario, noter l'heure de début et de fin, la configuration effectivement
+appliquée au service, le résultat final k6 et la fenêtre Prometheus examinée.
+Une période de repos entre les scénarios facilite la distinction entre la
+charge courante et les séries du test précédent.
+
 \section{Résultats}
 \subsection{Synthèse des mesures}
 \begin{table}[htbp]
@@ -160,6 +205,11 @@ Rampe de charge & 25--150 & 7,87 & 5,33 & 25,95 & 174,63 & 0,003\\
 \label{tab:resultats}
 \end{table}
 
+\evidencefigure{captures/03-grafana-dashboard-red.png}
+  {Tableau de bord Grafana RED montrant débit, erreurs et durées HTTP pendant un scénario.}
+  {fig:preuve-grafana}
+  {Capture recommandée : panneau Grafana avec la période du test et le filtre de namespace visibles.}
+
 Pour la rampe, le débit moyen global consigné est de 88,29 requêtes par
 seconde. Ce nombre agrège l'ensemble des paliers et ne représente ni le débit
 au dernier palier ni une capacité maximale mesurée du service. Les résumés
@@ -173,6 +223,11 @@ requêtes isolées peuvent être nettement plus lentes que la médiane. Le p95
 est donc plus informatif que la moyenne seule pour décrire l'expérience de
 la majorité des requêtes lentes.
 
+\evidencefigure{captures/04-k6-nominal.png}
+  {Résumé k6 du scénario nominal, à joindre comme preuve de la charge et des seuils observés.}
+  {fig:preuve-k6-nominal}
+  {Capture recommandée : résumé final k6 du test nominal, avec débit, durée, p95 et erreurs visibles.}
+
 \subsection{Injection d'erreurs}
 Le scénario configuré pour injecter des erreurs dans \texttt{pricing-engine}
 produit 9,93\,\% d'erreurs observées côté k6, proche du taux configuré de
@@ -183,6 +238,11 @@ réponse 502. La proportion observée est cohérente avec cette propagation,
 mais les résumés agrégés seuls ne remplacent pas une vérification des codes
 HTTP par service dans Prometheus.
 
+\evidencefigure{captures/05-k6-erreurs.png}
+  {Résumé k6 et/ou métriques HTTP montrant l'effet du scénario d'injection d'erreurs.}
+  {fig:preuve-k6-erreurs}
+  {Capture recommandée : résultat k6 et taux de réponses 5xx pour \texttt{/order}.}
+
 \subsection{Latence de traîne}
 Dans le scénario où 5\,\% des appels tarifaires sont retardés d'environ
 600 ms, la médiane reste à 5,73 ms tandis que le p95 atteint 604,75 ms.
@@ -192,6 +252,11 @@ fortement déplacer la moyenne et le percentile p95 alors que la médiane
 reste basse. Les 0\,\% d'erreurs indiqués montrent que le délai injecté
 dégrade le temps de réponse sans provoquer d'échec comptabilisé par k6 dans
 cette exécution.
+
+\evidencefigure{captures/06-k6-latence-traine.png}
+  {Preuve du scénario de latence de traîne : médiane basse et p95 élevé lors de l'injection du délai.}
+  {fig:preuve-k6-traine}
+  {Capture recommandée : résumé k6 où la médiane, le p95 et le maximum sont lisibles.}
 
 \subsection{Interprétation de la rampe}
 La rampe configure une ressource CPU de 100m pour \texttt{pricing-engine} et
@@ -205,6 +270,11 @@ La désignation « rampe de charge » est donc plus juste que « preuve de
 saturation CPU ». Une conclusion de saturation nécessiterait de répéter le
 test en enregistrant ces séries et en contrôlant les VU disponibles au
 générateur.
+
+\evidencefigure{captures/07-k6-rampe.png}
+  {Résumé k6 de la rampe de charge; la capture documente l'exécution sans constituer à elle seule une preuve de saturation CPU.}
+  {fig:preuve-k6-rampe}
+  {Capture recommandée : sortie du Job k6 de rampe ou résumé k6 avec le taux réellement atteint et les erreurs.}
 
 \section{Lecture des métriques Beyla}
 Les requêtes suivantes illustrent l'analyse à effectuer dans Prometheus.

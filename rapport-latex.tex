@@ -133,6 +133,11 @@ réévalué et restreint dans un environnement de production.
   {fig:preuve-prometheus}
   {Capture recommandée : requête Prometheus affichant une série HTTP Beyla avec le namespace \texttt{perf-lab}.}
 
+\evidencefigure{captures/01-prometheus-targets.png}
+  {État de santé de la cible Beyla dans Prometheus : le ServiceMonitor découvre une cible et le scrape réussit.}
+  {fig:preuve-beyla-target}
+  {Capture réelle du pool \texttt{serviceMonitor/monitoring/beyla/0}, indiquant \texttt{1 / 1 up}.}
+
 \section{Méthodologie}
 \subsection{Scénarios}
 Les scénarios de charge utilisent un taux d'arrivée contrôlé dans k6.

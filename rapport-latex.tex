@@ -1,0 +1,311 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+\usepackage{microtype}
+
+\geometry{margin=2.4cm}
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  urlcolor=blue!50!black
+}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{TP -- Observabilité eBPF}
+\rhead{Analyse RED}
+\cfoot{\thepage}
+\setlength{\headheight}{14pt}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  backgroundcolor=\color{black!3},
+  numbers=none
+}
+
+\title{\textbf{Analyse des performances de microservices avec eBPF}\\
+\large Mesure RED, erreurs, latence de traîne et montée en charge}
+\author{Mohamed Ali Guerfali \and Alaeddine Zaouali \and Rami Gharbi \and Adem Saidi}
+\date{\today}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+Ce travail met en place une chaîne de microservices instrumentée sans ajouter
+de bibliothèque de métriques aux applications. Grafana Beyla s'appuie sur
+eBPF pour observer les échanges HTTP, tandis que k6 génère des requêtes
+\texttt{POST /order}. Quatre scénarios étudient le régime nominal, l'injection
+d'erreurs, la latence de traîne et une rampe de charge. Les résumés k6 montrent
+notamment une forte hausse du p95 lorsque 5\,\% des réponses sont retardées.
+Les données de la rampe ne suffisent cependant pas à conclure à une saturation
+CPU : aucune série de throttling ou de consommation CPU n'a été conservée avec
+les résultats.
+\end{abstract}
+\tableofcontents
+\newpage
+
+\section{Objectifs}
+L'objectif est d'observer les indicateurs RED d'une application distribuée :
+\emph{Rate} (débit), \emph{Errors} (erreurs) et \emph{Duration} (durée).
+L'instrumentation doit permettre de rapprocher les mesures du client de charge
+et celles des services, sans modifier le code des applications pour y intégrer
+un SDK Prometheus ou OpenTelemetry.
+
+Les questions étudiées sont les suivantes :
+\begin{itemize}
+  \item Quel est le comportement de la chaîne sous une charge nominale de
+  50 requêtes par seconde ?
+  \item Comment l'injection d'erreurs dans le service aval affecte-t-elle
+  les erreurs visibles par le client ?
+  \item Pourquoi une latence moyenne peut-elle masquer une dégradation
+  importante du percentile p95 ?
+  \item Que peut-on, et ne peut-on pas, conclure à partir d'une rampe de
+  charge allant de 25 à 150 requêtes par seconde ?
+\end{itemize}
+
+\section{Architecture du banc d'essai}
+\subsection{Chemin d'une requête}
+La chaîne évaluée est :
+\[
+\text{k6} \longrightarrow \texttt{order-api} \longrightarrow
+\texttt{pricing-engine}.
+\]
+Le client envoie \texttt{POST /order} au service Python/FastAPI
+\texttt{order-api}. Celui-ci effectue un appel HTTP interne
+\texttt{GET /price} vers le service Go \texttt{pricing-engine}, puis renvoie
+la commande avec les informations tarifaires. Le service Go expose également
+\texttt{/health}. Le service Python gère l'appel bloquant dans un thread afin
+de ne pas bloquer la boucle d'événements asynchrone.
+
+\subsection{Déploiement et instrumentation}
+Les composants sont déployés dans Kubernetes, dans l'espace de noms
+\texttt{perf-lab}. Beyla est exécuté sous la forme d'un DaemonSet et découvre
+les applications écoutant sur les ports 8000 et 8080. Il expose ses métriques
+Prometheus sur le port 9090. Les métadonnées Kubernetes sont activées afin de
+pouvoir associer les observations aux services et espaces de noms.
+
+Prometheus collecte ces métriques et Grafana fournit un tableau de bord RED.
+Les applications n'embarquent pas de client Prometheus ni d'instrumentation
+OpenTelemetry applicative. L'observation repose donc sur l'instrumentation
+eBPF de Beyla. Le DaemonSet est configuré avec des privilèges élevés et des
+capacités eBPF; ce choix est nécessaire à ce banc d'essai, mais doit être
+réévalué et restreint dans un environnement de production.
+
+\section{Méthodologie}
+\subsection{Scénarios}
+Les scénarios de charge utilisent un taux d'arrivée contrôlé dans k6.
+Les deux scénarios à charge constante demandent 50 requêtes par seconde. La
+rampe augmente le débit cible par paliers jusqu'à 150 requêtes par seconde.
+Les réponses récapitulatives sont enregistrées dans
+\texttt{results/mesures-lab.json}.
+
+\begin{longtable}{p{3.0cm}p{2.1cm}p{2.2cm}p{7.1cm}}
+\toprule
+\textbf{Scénario} & \textbf{Charge cible} & \textbf{Durée} & \textbf{Injection / objectif}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Scénario} & \textbf{Charge cible} & \textbf{Durée} & \textbf{Injection / objectif}\\
+\midrule
+\endhead
+Nominal & 50 req./s & 3 min & Référence sans erreur ni délai injecté.\\
+Erreurs & 50 req./s & 1 min & Injection configurée à 10\,\% dans \texttt{pricing-engine}.\\
+Latence de traîne & 50 req./s & 3 min & 5\,\% des appels au service Go retardés d'environ 600 ms.\\
+Rampe de charge & 25--150 req./s & 7 min & Paliers de 25, 50, 75, 100, 125 puis 150 req./s.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Indicateurs}
+\begin{description}
+  \item[Débit :] taux de requêtes observé par seconde.
+  \item[Erreurs :] pourcentage de requêtes que k6 a comptées comme échouées.
+  \item[Durée :] moyenne, médiane, p95 et maximum côté k6.
+\end{description}
+Les durées k6 sont des mesures de bout en bout vues depuis le générateur. Elles
+ne sont pas identiques aux durées de serveur relevées par Beyla : elles
+peuvent aussi inclure l'attente côté client, le réseau et les effets du
+générateur de charge.
+
+\section{Résultats}
+\subsection{Synthèse des mesures}
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Scénario} & \textbf{Cible} & \textbf{Moy.} & \textbf{Médiane} & \textbf{p95} & \textbf{Max.} & \textbf{Erreurs}\\
+ & \textbf{(req./s)} & \textbf{(ms)} & \textbf{(ms)} & \textbf{(ms)} & \textbf{(ms)} & \textbf{(\%)}\\
+\midrule
+Nominal & 50 & 13,33 & 9,52 & 32,60 & 173,01 & 0\\
+Erreurs 10\,\% & 50 & 21,84 & 11,73 & 78,45 & 294,50 & 9,93\\
+Latence de traîne & 50 & 37,87 & 5,73 & 604,75 & 611,91 & 0\\
+Rampe de charge & 25--150 & 7,87 & 5,33 & 25,95 & 174,63 & 0,003\\
+\bottomrule
+\end{tabular}
+\caption{Résumés k6 fournis pour les quatre exécutions.}
+\label{tab:resultats}
+\end{table}
+
+Pour la rampe, le débit moyen global consigné est de 88,29 requêtes par
+seconde. Ce nombre agrège l'ensemble des paliers et ne représente ni le débit
+au dernier palier ni une capacité maximale mesurée du service. Les résumés
+disponibles ne contiennent pas le débit par palier.
+
+\subsection{Régime nominal}
+Sous une cible de 50 requêtes par seconde, la moyenne mesurée par k6 est
+13,33 ms, la médiane 9,52 ms et le p95 32,60 ms. Aucun échec n'est rapporté
+pour ce scénario. Le maximum de 173,01 ms montre néanmoins que quelques
+requêtes isolées peuvent être nettement plus lentes que la médiane. Le p95
+est donc plus informatif que la moyenne seule pour décrire l'expérience de
+la majorité des requêtes lentes.
+
+\subsection{Injection d'erreurs}
+Le scénario configuré pour injecter des erreurs dans \texttt{pricing-engine}
+produit 9,93\,\% d'erreurs observées côté k6, proche du taux configuré de
+10\,\%. La moyenne passe de 13,33 ms à 21,84 ms et le p95 de 32,60 ms à
+78,45 ms. L'implémentation du service aval renvoie une réponse HTTP 500 lors
+de l'injection; \texttt{order-api} transforme une erreur HTTP de l'amont en
+réponse 502. La proportion observée est cohérente avec cette propagation,
+mais les résumés agrégés seuls ne remplacent pas une vérification des codes
+HTTP par service dans Prometheus.
+
+\subsection{Latence de traîne}
+Dans le scénario où 5\,\% des appels tarifaires sont retardés d'environ
+600 ms, la médiane reste à 5,73 ms tandis que le p95 atteint 604,75 ms.
+La moyenne atteint 37,87 ms et le maximum 611,91 ms. Cette distribution
+illustre une latence de traîne : une minorité de requêtes lentes peut
+fortement déplacer la moyenne et le percentile p95 alors que la médiane
+reste basse. Les 0\,\% d'erreurs indiqués montrent que le délai injecté
+dégrade le temps de réponse sans provoquer d'échec comptabilisé par k6 dans
+cette exécution.
+
+\subsection{Interprétation de la rampe}
+La rampe configure une ressource CPU de 100m pour \texttt{pricing-engine} et
+augmente le débit demandé jusqu'à 150 requêtes par seconde. Les données
+disponibles fournissent une moyenne globale de 88,29 requêtes par seconde,
+un p95 de 25,95 ms et 0,003\,\% d'erreurs. Ces valeurs ne permettent pas
+d'établir un point de saturation CPU. En particulier, il manque les
+observations par palier, l'utilisation CPU, les compteurs de throttling
+des conteneurs et le nombre de requêtes abandonnées/non émises par k6.
+La désignation « rampe de charge » est donc plus juste que « preuve de
+saturation CPU ». Une conclusion de saturation nécessiterait de répéter le
+test en enregistrant ces séries et en contrôlant les VU disponibles au
+générateur.
+
+\section{Lecture des métriques Beyla}
+Les requêtes suivantes illustrent l'analyse à effectuer dans Prometheus.
+Les noms de métriques et labels doivent être comparés à ceux effectivement
+exposés par la version de Beyla déployée; ajouter le filtre de namespace et
+de route observé dans l'environnement avant de tirer une conclusion. Les
+résultats sauvegardés avec le projet sont des résumés k6 et non une exportation
+brute des séries Prometheus.
+
+\subsection{Débit du serveur}
+\begin{lstlisting}
+sum by (service_name, http_route) (
+  rate(http_server_request_duration_seconds_count{
+    k8s_namespace_name="perf-lab"
+  }[1m])
+)
+\end{lstlisting}
+
+\subsection{Taux de réponses HTTP 5xx}
+\begin{lstlisting}
+sum(rate(http_server_request_duration_seconds_count{
+  k8s_namespace_name="perf-lab",
+  service_name="order-api",
+  http_route="/order",
+  http_response_status_code=~"5.."
+}[1m]))
+/
+sum(rate(http_server_request_duration_seconds_count{
+  k8s_namespace_name="perf-lab",
+  service_name="order-api",
+  http_route="/order"
+}[1m]))
+\end{lstlisting}
+Le numérateur compte les réponses serveur 5xx de \texttt{/order}; le
+dénominateur compte l'ensemble des réponses de cette route. Cette proportion
+doit être distinguée du taux d'échec k6, qui est calculé par le générateur.
+
+\subsection{Latence p95 côté serveur et appel sortant}
+\begin{lstlisting}
+histogram_quantile(0.95,
+  sum by (le) (
+    rate(http_server_request_duration_seconds_bucket{
+      k8s_namespace_name="perf-lab",
+      service_name="order-api",
+      http_route="/order"
+    }[1m])
+  )
+)
+\end{lstlisting}
+\begin{lstlisting}
+histogram_quantile(0.95,
+  sum by (le) (
+    rate(http_client_request_duration_seconds_bucket{
+      k8s_namespace_name="perf-lab",
+      service_name="order-api",
+      http_route="/price"
+    }[1m])
+  )
+)
+\end{lstlisting}
+La première expression mesure la distribution des durées serveur de
+\texttt{/order}; la seconde observe l'appel sortant vers \texttt{/price}.
+Comparer ces vues aide à localiser une hausse de latence. Il ne faut toutefois
+pas soustraire leurs p95 pour prétendre obtenir le p95 du traitement interne :
+les quantiles ne sont pas additifs et les deux distributions ne décrivent
+pas nécessairement les mêmes requêtes appariées.
+
+\section{Limites et validité}
+\begin{itemize}
+  \item Les valeurs présentées sont les résumés des exécutions k6 conservés
+  dans le projet. Les séries temporelles Prometheus, leurs fenêtres exactes,
+  les nombres bruts d'échantillons et les codes HTTP détaillés ne sont pas
+  archivés avec ces résultats.
+  \item Beyla peut observer des endpoints de santé et des pods autres que
+  ceux visés; l'analyse doit filtrer explicitement l'espace de noms, le
+  service et la route.
+  \item Les observations côté client, côté serveur et côté générateur ont des
+  périmètres différents. Elles se complètent, mais ne sont pas
+  interchangeables.
+  \item La rampe fournit un résumé global et ne prouve pas une saturation.
+  Des séries de CPU, de throttling, de débit par étape et d'utilisation des
+  VU sont requises pour caractériser la limite du système.
+  \item Le DaemonSet Beyla requiert des privilèges importants. Le manifeste
+  est adapté à un laboratoire contrôlé, pas à une politique de moindre
+  privilège prête pour la production.
+\end{itemize}
+
+\section{Conclusion}
+Le banc d'essai démontre l'intérêt de l'observabilité HTTP eBPF pour corréler
+un générateur de charge avec plusieurs services, sans ajouter de SDK de
+métriques dans les applications. Les scénarios mettent en évidence deux
+signaux distincts : la propagation des erreurs injectées, et l'augmentation
+du p95 causée par une minorité de réponses retardées. La médiane seule ne
+révèle pas cette latence de traîne.
+
+La rampe a bien exercé le système à des débits cibles croissants, mais les
+résumés enregistrés ne suffisent pas à quantifier la capacité maximale ni à
+attribuer une éventuelle limitation au CPU. Pour compléter l'analyse, il
+faudrait archiver les séries Prometheus par palier, le throttling CPU, le
+débit réellement atteint, ainsi que les résultats détaillés de k6. Cette
+distinction entre observation et interprétation est essentielle pour éviter
+de présenter une hypothèse de saturation comme un résultat mesuré.
+
+\end{document}

@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: k6-scripts
+  namespace: perf-lab
+data:
+  order.js: |
+    import http from "k6/http";
+    import { check } from "k6";
+    const baseUrl = __ENV.BASE_URL || "http://order-api";
+    export const options = {
+      scenarios: {
+        constant: {
+          executor: "constant-arrival-rate",
+          rate: Number(__ENV.RPS || 50),
+          timeUnit: "1s",
+          duration: __ENV.DURATION || "3m",
+          preAllocatedVUs: 100,
+          maxVUs: 300,
+        },
+      },
+    };
+    export default function () {
+      const response = http.post(
+        `${baseUrl}/order`,
+        JSON.stringify({ id: `order-${__ITER}`, quantity: 1 }),
+        { headers: { "Content-Type": "application/json" }, timeout: "35s" }
+      );
+      check(response, { "request completed": (r) => r.status > 0 });
+    }

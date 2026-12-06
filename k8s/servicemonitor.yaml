@@ -1,0 +1,18 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: beyla
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - perf-lab
+  selector:
+    matchLabels:
+      app: beyla
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s

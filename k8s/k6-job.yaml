@@ -1,0 +1,28 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6-order-load
+  namespace: perf-lab
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: k6
+          image: grafana/k6:0.55.0
+          args: ["run", "/scripts/order.js"]
+          env:
+            - name: BASE_URL
+              value: http://order-api.perf-lab.svc.cluster.local
+            - name: RPS
+              value: "50"
+            - name: DURATION
+              value: "3m"
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+      volumes:
+        - name: scripts
+          configMap:
+            name: k6-scripts

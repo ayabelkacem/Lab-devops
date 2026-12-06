@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing-engine
+  namespace: perf-lab
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pricing-engine
+  template:
+    metadata:
+      labels:
+        app: pricing-engine
+        app.kubernetes.io/name: pricing-engine
+    spec:
+      containers:
+        - name: pricing-engine
+          image: perf-lab/pricing-engine:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: ERROR_PERCENT
+              value: "0"
+            - name: SLOW_PERCENT
+              value: "0"
+            - name: SLOW_DELAY_MS
+              value: "600"
+            - name: CPU_DELAY_MS
+              value: "0"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            requests:
+              cpu: 100m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing-engine
+  namespace: perf-lab
+  labels:
+    app: pricing-engine
+spec:
+  selector:
+    app: pricing-engine
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

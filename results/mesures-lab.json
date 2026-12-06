@@ -1,0 +1,39 @@
+{
+  "nominal": {
+    "rps": 50,
+    "duration": "3m",
+    "average_ms": 13.33,
+    "median_ms": 9.52,
+    "p95_ms": 32.6,
+    "max_ms": 173.01,
+    "error_percent": 0
+  },
+  "error_10_percent": {
+    "rps": 50,
+    "duration": "1m",
+    "average_ms": 21.84,
+    "median_ms": 11.73,
+    "p95_ms": 78.45,
+    "max_ms": 294.5,
+    "error_percent": 9.93
+  },
+  "tail_latency": {
+    "rps": 50,
+    "duration": "3m",
+    "average_ms": 37.87,
+    "median_ms": 5.73,
+    "p95_ms": 604.75,
+    "max_ms": 611.91,
+    "error_percent": 0
+  },
+  "cpu_saturation": {
+    "rps_target": "25-150",
+    "duration": "7m",
+    "observed_rps": 88.28862,
+    "average_ms": 7.87,
+    "median_ms": 5.33,
+    "p95_ms": 25.95,
+    "max_ms": 174.63,
+    "error_percent": 0.003
+  }
+}
